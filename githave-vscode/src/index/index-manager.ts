@@ -20,6 +20,8 @@ export class IndexManager {
      * 启动文件监听，检测到变更后触发增量索引
      */
     startWatching() {
+        this.dispose();
+        if (!vscode.workspace.getConfiguration('githave-ai.fm').get<boolean>('autoIndex', false)) { return; }
         const workspaceRoot = ContextBuilder.getWorkspaceRoot();
         if (!workspaceRoot) { return; }
 

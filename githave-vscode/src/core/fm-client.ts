@@ -1,4 +1,4 @@
-import { getFMBaseUrl, getFMConfig } from '../utils/config';
+import { getFMBaseUrl, getFMConfig, readCredential } from '../utils/config';
 import { log, logError } from '../utils/logger';
 
 /**
@@ -7,12 +7,15 @@ import { log, logError } from '../utils/logger';
  */
 export class FMClient {
 
-    private getHeaders(): Record<string, string> {
+    private async getHeaders(): Promise<Record<string, string>> {
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
         };
         const fm = getFMConfig();
-        if (fm.username && fm.password) {
+        const bearer = await readCredential('fm');
+        if (bearer) {
+            headers.Authorization = 'Bearer ' + bearer;
+        } else if (fm.username && fm.password) {
             const credentials = Buffer.from(`${fm.username}:${fm.password}`).toString('base64');
             headers['Authorization'] = `Basic ${credentials}`;
         }
@@ -21,24 +24,52 @@ export class FMClient {
 
     private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
         const url = `${getFMBaseUrl()}${path}`;
-        log(`FM Request: ${method} ${url}`);
+        log(`[FM] ▶ ${method} ${path}`);
+        const startTime = Date.now();
 
         const options: RequestInit = {
             method,
-            headers: this.getHeaders(),
+            headers: await this.getHeaders(),
+            redirect: 'error',
+            signal: AbortSignal.timeout(path === '/api/health' ? 3500 : path === '/api/index' ? 1800000 : 30000),
         };
         if (body) {
             options.body = JSON.stringify(body);
         }
 
-        const response = await fetch(url, options);
-        const data = await response.json() as T;
-        return data;
+        try {
+            const response = await fetch(url, options);
+            const elapsed = Date.now() - startTime;
+            if (!response.ok) {
+                throw new Error([401,403].includes(response.status)
+                    ? 'FlashMemory 身份验证失败，请检查访问令牌。'
+                    : 'FlashMemory HTTP ' + response.status);
+            }
+            const data = await response.json() as T & {code?: unknown};
+            if (!data || data.code !== 0) { throw new Error('FlashMemory 返回无效响应或操作失败。'); }
+            log(`[FM] ◀ ${method} ${path} → ${response.status} (${elapsed}ms)`);
+            return data;
+        } catch (err) {
+            const elapsed = Date.now() - startTime;
+            logError(`[FM] ✗ ${method} ${path} failed (${elapsed}ms)`, err);
+            throw err;
+        }
     }
 
     /** 健康检查 */
     async health(): Promise<FMResponse> {
         return this.request<FMResponse>('GET', '/api/health');
+    }
+
+    async mcpTools(): Promise<Array<{name: string; description: string}>> {
+        type Entry = { function?: {name?: string; description?: string} };
+        const result = await this.request<FMResponse<{ tools: Entry[] }>>('GET', '/api/tools/mcp');
+        if (!Array.isArray(result.data?.tools)) { throw new Error('未找到有效的工具声明。'); }
+        return result.data.tools.flatMap(item => {
+            const tool = item?.function;
+            if (typeof tool?.name !== 'string' || !/^[a-zA-Z0-9._-]{1,120}$/.test(tool.name)) { return []; }
+            return [{ name: tool.name, description: String(tool.description || '').slice(0, 250) }];
+        });
     }
 
     /** 代码搜索 */
@@ -64,6 +95,11 @@ export class FMClient {
     /** 检查索引 */
     async checkIndex(params: CheckIndexParams): Promise<FMResponse<IndexCheckResult>> {
         return this.request<FMResponse<IndexCheckResult>>('POST', '/api/index/check', params);
+    }
+
+    /** 函数信息查询（graph.json 直查，秒级） */
+    async functionInfo(params: FunctionInfoParams): Promise<FMResponse<FunctionInfoResult>> {
+        return this.request<FMResponse<FunctionInfoResult>>('POST', '/api/function-info', params);
     }
 
     /** 删除索引 */
@@ -188,8 +224,28 @@ export interface IndexCheckResult {
     total_function_count: number;
     total_file_count: number;
     real_file_count: number;
-    functions: Record<string, { name: string; package: string; file: string; start_line: number; end_line: number; description: string }[]>;
+    functions: Record<string, IndexFunctionItem[]>;
     modules: Record<string, { name: string; type: string; path: string; parent_path: string; function_count: number; file_count: number; description: string }[]>;
+}
+
+/** 索引中的函数条目（含可选元数据） */
+export interface IndexFunctionItem {
+    name: string;
+    package: string;
+    file: string;
+    start_line: number;
+    end_line: number;
+    description: string;
+    // 可选元数据（后端可能返回）
+    imports?: string[];
+    calls?: string[];
+    lines?: number;
+    function_type?: string;
+    fan_in?: number;
+    fan_out?: number;
+    complexity?: number;
+    depth?: number;
+    score?: number;
 }
 
 export interface RankingParams {
@@ -206,4 +262,34 @@ export interface RankingResult {
     total_functions: number;
     config: { Alpha: number; Beta: number; Gamma: number; Delta: number };
     scores: Record<string, number>;
+}
+
+export interface FunctionInfoParams {
+    project_dir: string;
+    file_path: string;
+    package?: string;
+    function_name?: string;
+}
+
+export interface FunctionInfoItem {
+    name: string;
+    package: string;
+    file: string;
+    imports: string[];
+    calls: string[];
+    start_line: number;
+    end_line: number;
+    lines: number;
+    function_type: string;
+    description: string;
+    fan_in: number;
+    fan_out: number;
+    complexity: number;
+    depth: number;
+    score: number;
+}
+
+export interface FunctionInfoResult {
+    functions: FunctionInfoItem[];
+    total: number;
 }

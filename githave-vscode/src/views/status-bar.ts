@@ -15,7 +15,7 @@ export class StatusBar {
     constructor(fmClient: FMClient) {
         this.fmClient = fmClient;
         this.statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-        this.statusBarItem.command = 'githave-ai.buildIndex';
+        this.statusBarItem.command = 'githave-ai.resources';
         this.statusBarItem.show();
         this.setStatus('checking');
     }
@@ -44,19 +44,19 @@ export class StatusBar {
     private setStatus(status: 'checking' | 'connected' | 'disconnected' | 'error') {
         switch (status) {
             case 'checking':
-                this.statusBarItem.text = '$(sync~spin) Githave AI';
+                this.statusBarItem.text = '$(sync~spin) GitHave AI';
                 this.statusBarItem.tooltip = '正在连接 FlashMemory...';
                 break;
             case 'connected':
-                this.statusBarItem.text = '$(check) Githave AI';
+                this.statusBarItem.text = '$(check) GitHave AI';
                 this.statusBarItem.tooltip = `已连接 FlashMemory (${getFMBaseUrl()})`;
                 break;
             case 'disconnected':
-                this.statusBarItem.text = '$(warning) Githave AI';
-                this.statusBarItem.tooltip = `无法连接 FlashMemory (${getFMBaseUrl()})。点击构建索引。`;
+                this.statusBarItem.text = '$(warning) GitHave AI';
+                this.statusBarItem.tooltip = `无法连接 FlashMemory。点击检查连接设置。`;
                 break;
             case 'error':
-                this.statusBarItem.text = '$(error) Githave AI';
+                this.statusBarItem.text = '$(error) GitHave AI';
                 this.statusBarItem.tooltip = 'FlashMemory 服务异常';
                 break;
         }

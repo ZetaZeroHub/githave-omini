@@ -1,9 +1,13 @@
-# Change Log
+# 更新记录
 
-All notable changes to the "githave-vscode" extension will be documented in this file.
+## 0.2.0
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
+- 模块树、函数悬浮卡与选区聊天共用当前代码上下文。首次打开聊天时保留待发送选区。
+- 添加 GitHave 门户、版本、FlashMemory、MCP 工具声明与四个内置 Skill 的入口。
+- 支持中文输入法确认候选词、停止当前回复，以及在工作区内恢复聊天记录。
+- 新凭据由 VS Code 密钥存储管理。模型请求不再记录请求正文。计划模式限制工具范围，命令和委派增加确认。
+- 连接失败、鉴权失败和返回格式错误会提示用户。自动增量索引改为手动开启。
 
-## [Unreleased]
+## 0.1.0
 
-- Initial release
+初始开发版本，包含聊天与代码索引接入。

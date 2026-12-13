@@ -1,156 +1,140 @@
-import { FMClient } from './fm-client';
-import { ContextBuilder } from './context-builder';
+import * as vscode from 'vscode';
 import { log, logError } from '../utils/logger';
 import type { ToolDefinition, ToolCall } from './llm-adapter';
 
+/** 工具输出最大长度（防止上下文爆炸） */
+const MAX_TOOL_OUTPUT = 50000;
+const PLAN_TOOLS = new Set(['code_search','list_functions','index_check','module_graphs','function_ranking',
+    'load_skill','task_list','task_get','list_teammates','todo']);
+const REQUIRE_APPROVAL = new Set(['bg_run','worktree_create','worktree_exec','worktree_remove','spawn_teammate','task']);
+
 /**
- * ToolRegistry — 注册和执行原生工具
- * 作为 LLM function-calling 的工具执行层
+ * ToolHandler — 工具注册单元
+ * 定义 + 执行绑定在一起，加工具只加一个 handler
+ */
+export interface ToolHandler {
+    /** 工具唯一名称 */
+    name: string;
+    /** LLM function-calling schema */
+    definition: ToolDefinition;
+    /** 执行函数 */
+    execute: (args: Record<string, unknown>) => Promise<string>;
+}
+
+/**
+ * ToolRegistry — Dispatch Map 模式的工具注册表
+ *
+ * 核心思想 (S02):
+ *   加工具 = 加 handler + 加 schema。循环永远不变。
+ *   dispatch map 是一个 Map: {tool_name → handler}。
+ *   一次 lookup 替代所有 if/elif 链。
  */
 export class ToolRegistry {
-    private fmClient: FMClient;
 
-    constructor(fmClient: FMClient) {
-        this.fmClient = fmClient;
+    /** Dispatch Map: tool_name → ToolHandler */
+    private handlers: Map<string, ToolHandler> = new Map();
+
+    /**
+     * 注册单个工具
+     */
+    registerTool(handler: ToolHandler): void {
+        if (this.handlers.has(handler.name)) {
+            log(`[ToolRegistry] ⚠️ 覆盖已有工具: ${handler.name}`);
+        }
+        this.handlers.set(handler.name, handler);
+        log(`[ToolRegistry] ✅ 注册工具: ${handler.name}`);
     }
 
     /**
-     * 获取所有可用工具定义（注入给 LLM）
+     * 批量注册工具
      */
-    getToolDefinitions(): ToolDefinition[] {
-        return [
-            {
-                type: 'function',
-                function: {
-                    name: 'code_search',
-                    description: '在项目代码库中搜索函数、模块、代码片段。支持语义搜索、关键词搜索和混合搜索。',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            query: { type: 'string', description: '搜索查询关键词' },
-                            search_mode: { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], description: '搜索模式，默认 hybrid' },
-                            limit: { type: 'number', description: '返回结果数量，默认 5' },
-                        },
-                        required: ['query'],
-                    },
-                },
-            },
-            {
-                type: 'function',
-                function: {
-                    name: 'list_functions',
-                    description: '获取项目中的函数列表概览。',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            scan: { type: 'boolean', description: '是否只返回统计信息' },
-                        },
-                    },
-                },
-            },
-            {
-                type: 'function',
-                function: {
-                    name: 'index_check',
-                    description: '检查项目指定子路径的索引状态，返回函数数量、文件数量及模块信息。',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            relative_dir: { type: 'string', description: '要检查的子路径，留空检查整个项目' },
-                        },
-                    },
-                },
-            },
-            {
-                type: 'function',
-                function: {
-                    name: 'module_graphs',
-                    description: '获取项目的模块图谱数据，包含层级结构、网络关系、旭日图等可视化数据。',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            graph_type: { type: 'string', enum: ['flat', 'hierarchical', 'network', 'sunburst'], description: '图谱类型' },
-                        },
-                    },
-                },
-            },
-            {
-                type: 'function',
-                function: {
-                    name: 'function_ranking',
-                    description: '计算项目中函数的重要性评分，基于扇入、扇出、深度和复杂度。',
-                    parameters: {
-                        type: 'object',
-                        properties: {},
-                    },
-                },
-            },
-        ];
+    registerTools(handlers: ToolHandler[]): void {
+        for (const handler of handlers) {
+            this.registerTool(handler);
+        }
+        log(`[ToolRegistry] 共注册 ${this.handlers.size} 个工具`);
     }
 
     /**
-     * 执行工具调用
+     * 获取所有已注册工具的定义（注入给 LLM）
      */
-    async executeTool(toolCall: ToolCall): Promise<string> {
+    getToolDefinitions(mode: 'plan' | 'act' = 'act'): ToolDefinition[] {
+        return Array.from(this.handlers.values())
+            .filter(h => mode === 'act' || PLAN_TOOLS.has(h.name))
+            .map(h => h.definition);
+    }
+
+    /**
+     * 获取所有已注册工具名称
+     */
+    getToolNames(): string[] {
+        return Array.from(this.handlers.keys());
+    }
+
+    /**
+     * 检查工具是否已注册
+     */
+    hasTool(name: string): boolean {
+        return this.handlers.has(name);
+    }
+
+    /**
+     * 执行工具调用 — Dispatch Map 核心
+     *
+     * 一次 map.get() 替代 switch/case 链
+     */
+    async executeTool(toolCall: ToolCall, mode: 'plan' | 'act' = 'act', signal?: AbortSignal): Promise<string> {
         const name = toolCall.function.name;
+
+        if (!vscode.workspace.isTrusted || (mode === 'plan' && !PLAN_TOOLS.has(name))) {
+            return JSON.stringify({ error: '当前模式禁止执行该工具。' });
+        }
+        // 1. 解析参数
         let args: Record<string, unknown> = {};
         try {
             args = JSON.parse(toolCall.function.arguments || '{}');
         } catch {
-            return JSON.stringify({ error: '工具参数解析失败' });
+            logError('[ToolRegistry] 工具参数格式无效');
+            return JSON.stringify({ error: `工具参数解析失败: ${name}` });
         }
 
-        const projectDir = ContextBuilder.getWorkspaceRoot();
-        if (!projectDir) {
-            return JSON.stringify({ error: '未打开工作区，无法执行工具' });
+        if (!args || Array.isArray(args) || typeof args !== 'object') {
+            return JSON.stringify({ error: '工具参数应为对象。' });
+        }
+        // 2. Dispatch Map 查找
+        const handler = this.handlers.get(name);
+        if (!handler) {
+            logError(`[ToolRegistry] 未知工具: ${name}`);
+            return JSON.stringify({ error: `未知工具: ${name}` });
         }
 
-        log(`Tool Execute: ${name} args=${JSON.stringify(args)}`);
-
-        try {
-            switch (name) {
-                case 'code_search': {
-                    const result = await this.fmClient.search({
-                        project_dir: projectDir,
-                        query: args.query as string,
-                        search_mode: (args.search_mode as 'semantic' | 'keyword' | 'hybrid') || 'hybrid',
-                        limit: (args.limit as number) || 5,
-                    });
-                    return JSON.stringify(result.data, null, 2);
-                }
-                case 'list_functions': {
-                    const result = await this.fmClient.functions({
-                        project_dir: projectDir,
-                        scan: args.scan as boolean,
-                    });
-                    return JSON.stringify(result.data, null, 2);
-                }
-                case 'index_check': {
-                    const result = await this.fmClient.checkIndex({
-                        project_dir: projectDir,
-                        relative_dir: args.relative_dir as string,
-                    });
-                    return JSON.stringify(result.data, null, 2);
-                }
-                case 'module_graphs': {
-                    const result = await this.fmClient.moduleGraphs({
-                        project_dir: projectDir,
-                        graph_type: args.graph_type as string,
-                    });
-                    return JSON.stringify(result.data, null, 2);
-                }
-                case 'function_ranking': {
-                    const result = await this.fmClient.ranking({
-                        project_dir: projectDir,
-                    });
-                    return JSON.stringify(result.data, null, 2);
-                }
-                default:
-                    return JSON.stringify({ error: `未知工具: ${name}` });
+        // 3. 执行
+        if (REQUIRE_APPROVAL.has(name)) {
+            const detail = JSON.stringify(args, null, 2);
+            if (detail.length > 8000 || !vscode.workspace.workspaceFolders?.length) {
+                return JSON.stringify({ error: '操作参数过长或未打开工作区。' });
             }
+            const allow = await vscode.window.showWarningMessage(
+                'GitHave 请求执行 ' + name + '。该操作可能修改文件、执行命令或调用模型。',
+                { modal: true, detail }, '仅允许本次'
+            );
+            if (allow !== '仅允许本次') { return JSON.stringify({ error: '用户未授权执行。' }); }
+        }
+        signal?.throwIfAborted();
+        log(`[ToolRegistry] 执行工具: ${name}`);
+        try {
+            const result = await handler.execute(args);
+            // 输出截断保护
+            if (result.length > MAX_TOOL_OUTPUT) {
+                log(`[ToolRegistry] ⚠️ 工具输出截断: ${name} (${result.length} → ${MAX_TOOL_OUTPUT})`);
+                return result.substring(0, MAX_TOOL_OUTPUT) + '\n...[truncated]';
+            }
+            return result;
         } catch (err) {
-            logError(`Tool execution failed: ${name}`, err);
-            return JSON.stringify({ error: `工具执行失败: ${err instanceof Error ? err.message : String(err)}` });
+            logError(`[ToolRegistry] 工具执行失败: ${name}`, err);
+            return JSON.stringify({
+                error: `工具执行失败: ${err instanceof Error ? err.message : String(err)}`,
+            });
         }
     }
 }

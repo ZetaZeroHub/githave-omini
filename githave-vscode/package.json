@@ -1,9 +1,10 @@
 {
   "name": "githave-vscode",
-  "displayName": "Githave AI",
-  "description": "AI-powered coding assistant with intelligent chat, code analysis, and bubble hover diagnostics",
-  "version": "0.1.0",
+  "displayName": "GitHave AI",
+  "description": "在 VS Code 中浏览代码模块、查询 FlashMemory 索引、查看 MCP 工具，并从选区或内置 Skill 开始对话。",
+  "version": "0.2.0",
   "publisher": "zetazerohub",
+  "icon": "media/logo.png",
   "engines": {
     "vscode": "^1.107.0"
   },
@@ -21,7 +22,7 @@
       "activitybar": [
         {
           "id": "githave-ai",
-          "title": "Githave AI",
+          "title": "GitHave AI",
           "icon": "$(hubot)"
         }
       ]
@@ -31,37 +32,83 @@
         {
           "type": "webview",
           "id": "githave-ai.chatView",
-          "name": "AI Chat"
+          "name": "AI 聊天",
+          "icon": "$(comment-discussion)"
+        },
+        {
+          "id": "githave-ai.moduleExplorer",
+          "name": "模块探索",
+          "icon": "$(symbol-module)"
         }
       ]
     },
     "commands": [
       {
         "command": "githave-ai.newChat",
-        "title": "Githave AI: New Chat",
+        "title": "GitHave AI: New Chat",
         "icon": "$(add)"
       },
       {
         "command": "githave-ai.clearChat",
-        "title": "Githave AI: Clear Chat",
+        "title": "GitHave AI: Clear Chat",
         "icon": "$(clear-all)"
       },
       {
         "command": "githave-ai.toggleMode",
-        "title": "Githave AI: Toggle Act/Plan Mode"
+        "title": "GitHave AI: Toggle Act/Plan Mode"
       },
       {
         "command": "githave-ai.buildIndex",
-        "title": "Githave AI: Build Code Index"
+        "title": "GitHave AI: Build Code Index"
       },
       {
         "command": "githave-ai.bubbleAnalyze",
-        "title": "Githave AI: Analyze with Bubble",
+        "title": "GitHave AI: Analyze with Bubble",
         "enablement": "editorHasSelection || editorTextFocus"
       },
       {
         "command": "githave-ai.sendToChat",
-        "title": "Githave AI: Send Selection to Chat"
+        "title": "GitHave AI: Send Selection to Chat"
+      },
+      {
+        "command": "githave-ai.refreshModuleTree",
+        "title": "GitHave AI: Refresh Module Explorer",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "githave-ai.treeItemSendToChat",
+        "title": "GitHave AI: Send to Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "githave-ai.treeItemDeepAnalyze",
+        "title": "GitHave AI: Deep Analysis",
+        "icon": "$(search)"
+      },
+      {
+        "command": "githave-ai.resources",
+        "title": "GitHave AI: 打开 GitHave 门户与版本信息",
+        "icon": "$(book)"
+      },
+      {
+        "command": "githave-ai.skills",
+        "title": "GitHave AI: 选择内置 Skill",
+        "icon": "$(lightbulb)"
+      },
+      {
+        "command": "githave-ai.mcpTools",
+        "title": "GitHave AI: 查看 FlashMemory MCP 工具清单",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "githave-ai.setApiKey",
+        "title": "GitHave AI: 设置模型密钥",
+        "icon": "$(key)"
+      },
+      {
+        "command": "githave-ai.setFmToken",
+        "title": "GitHave AI: 设置 FlashMemory 访问令牌",
+        "icon": "$(key)"
       }
     ],
     "menus": {
@@ -87,63 +134,133 @@
           "command": "githave-ai.clearChat",
           "when": "view == githave-ai.chatView",
           "group": "navigation"
+        },
+        {
+          "command": "githave-ai.refreshModuleTree",
+          "when": "view == githave-ai.moduleExplorer",
+          "group": "navigation"
+        },
+        {
+          "command": "githave-ai.resources",
+          "when": "view == githave-ai.chatView",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "githave-ai.treeItemSendToChat",
+          "when": "view == githave-ai.moduleExplorer && viewItem == function",
+          "group": "githave@1"
+        },
+        {
+          "command": "githave-ai.treeItemDeepAnalyze",
+          "when": "view == githave-ai.moduleExplorer && viewItem == function",
+          "group": "githave@2"
+        },
+        {
+          "command": "githave-ai.treeItemSendToChat",
+          "when": "view == githave-ai.moduleExplorer && viewItem == file",
+          "group": "githave@1"
+        },
+        {
+          "command": "githave-ai.treeItemDeepAnalyze",
+          "when": "view == githave-ai.moduleExplorer && viewItem == file",
+          "group": "githave@2"
         }
       ]
     },
     "configuration": {
-      "title": "Githave AI",
+      "title": "GitHave AI",
       "properties": {
         "githave-ai.llm.provider": {
           "type": "string",
           "default": "dashscope",
-          "enum": ["dashscope", "openai", "ollama", "custom"],
-          "description": "LLM service provider"
+          "enum": [
+            "dashscope",
+            "openai",
+            "ollama",
+            "custom"
+          ],
+          "description": "LLM service provider",
+          "scope": "machine"
         },
         "githave-ai.llm.apiEndpoint": {
           "type": "string",
           "default": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-          "description": "LLM API endpoint (OpenAI compatible)"
+          "description": "LLM API endpoint (OpenAI compatible)",
+          "scope": "machine"
         },
         "githave-ai.llm.apiKey": {
           "type": "string",
-          "default": "githave-omini",
-          "description": "LLM API key"
+          "default": "",
+          "description": "LLM API key",
+          "deprecationMessage": "请改用 GitHave AI 设置模型密钥命令，将密钥保存到 VS Code 密钥存储。",
+          "scope": "machine"
         },
         "githave-ai.llm.model": {
           "type": "string",
           "default": "qwen-plus",
-          "description": "LLM model name"
+          "description": "LLM model name",
+          "scope": "machine"
         },
         "githave-ai.llm.maxTokens": {
           "type": "number",
           "default": 4096,
-          "description": "Max tokens for LLM response"
+          "description": "Max tokens for LLM response",
+          "scope": "machine"
         },
         "githave-ai.fm.host": {
           "type": "string",
           "default": "localhost",
-          "description": "FlashMemory server host"
+          "description": "FlashMemory server host",
+          "scope": "machine"
         },
         "githave-ai.fm.port": {
           "type": "number",
           "default": 5532,
-          "description": "FlashMemory server port"
+          "description": "FlashMemory server port",
+          "scope": "machine",
+          "minimum": 1,
+          "maximum": 65535
         },
         "githave-ai.fm.username": {
           "type": "string",
           "default": "",
-          "description": "FlashMemory Basic Auth username (optional)"
+          "description": "FlashMemory Basic Auth username (optional)",
+          "scope": "machine"
         },
         "githave-ai.fm.password": {
           "type": "string",
           "default": "",
-          "description": "FlashMemory Basic Auth password (optional)"
+          "description": "FlashMemory Basic Auth password (optional)",
+          "scope": "machine"
         },
         "githave-ai.chat.defaultMode": {
           "type": "string",
           "default": "act",
-          "enum": ["act", "plan"],
+          "enum": [
+            "act",
+            "plan"
+          ],
           "description": "Default chat mode: act (direct execution) or plan (plan first)"
+        },
+        "githave-ai.language": {
+          "type": "string",
+          "default": "zh",
+          "enum": [
+            "zh",
+            "en"
+          ],
+          "enumDescriptions": [
+            "中文",
+            "English"
+          ],
+          "description": "Interface language / 界面语言"
+        },
+        "githave-ai.fm.autoIndex": {
+          "type": "boolean",
+          "default": false,
+          "description": "保存文件后请求 FlashMemory 增量更新。可能使用服务端配置的模型。"
         }
       }
     }
@@ -154,7 +271,10 @@
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "typecheck": "tsc --noEmit -p ./",
+    "test:local": "npm run compile && node --test tests/*.test.cjs",
+    "package:local": "python3 scripts/package-vsix.py"
   },
   "devDependencies": {
     "@types/vscode": "^1.110.0",
@@ -165,5 +285,19 @@
     "typescript": "^5.9.3",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^2.5.2"
+  },
+  "homepage": "https://githave.com/home#ide",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZetaZeroHub/githave-omini.git",
+    "directory": "githave-vscode"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
   }
 }
